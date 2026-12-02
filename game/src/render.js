@@ -77,13 +77,19 @@ function drawPlayingWorld(ctx, run) {
   drawFloaters(ctx, run);
   // Aim guide: shown only while the orb waits on the pad.
   if (!run.orb && run.screen === 'playing') drawAim(ctx, run);
-  // Dying warning: the orb is about to stop — big, unmissable, in empty air.
+  // Dying warning: the orb is about to stop — big, unmissable, in its own
+  // opaque band above the shield (the message banner owns y 590–624 now).
   if (run.orb && run.dying) {
     ctx.save();
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillStyle = run.time % 0.5 < 0.25 ? '#ff5c7a' : '#ffffff';
     ctx.font = 'bold 26px system-ui, sans-serif';
-    ctx.fillText('ORB DYING — CATCH IT NOW', W / 2, 614);
+    const dw = ctx.measureText('ORB DYING — CATCH IT NOW').width + 48;
+    ctx.fillStyle = 'rgba(14,6,22,0.88)';
+    roundRect(ctx, W / 2 - dw / 2, 233, dw, 34, 8); ctx.fill();
+    ctx.strokeStyle = '#ff5c7a'; ctx.lineWidth = 2;
+    roundRect(ctx, W / 2 - dw / 2, 233, dw, 34, 8); ctx.stroke();
+    ctx.fillStyle = run.time % 0.5 < 0.25 ? '#ff5c7a' : '#ffffff';
+    ctx.fillText('ORB DYING — CATCH IT NOW', W / 2, 250);
     ctx.restore();
   }
 }

@@ -70,7 +70,7 @@ export function poseCover(seed) {
   run.boss.x = 640;
   // Dense celebratory sparks + soft glow fields so the frame reads DENSE.
   run.particles = [];
-  for (let i = 0; i < 240; i++) {
+  for (let i = 0; i < 320; i++) {
     run.particles.push({
       x: 120 + rng() * 1040, y: 130 + rng() * 500,
       vx: 0, vy: 0, t: rng() * 0.4, life: 1.2,
@@ -79,7 +79,7 @@ export function poseCover(seed) {
     });
   }
   run.extraGlows = [
-    { x: 640, y: 400, r: 300, color: '255,214,102', a: 0.34 },
+    { x: 640, y: 400, r: 300, color: '255,214,102', a: 0.45 },
     { x: 300, y: 260, r: 180, color: '155,123,255', a: 0.34 },
     { x: 980, y: 300, r: 180, color: '143,216,255', a: 0.32 },
     { x: 640, y: 620, r: 260, color: '255,214,102', a: 0.28 },

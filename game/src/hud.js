@@ -60,11 +60,18 @@ export function drawHUD(ctx, run) {
   ctx.fillText('WAVE ' + run.wave + (run.endless ? '  ·  ENDLESS' : ''), W - 24, 84);
 
   // Objective strip: rings remaining, in its own band under the top bar.
+  // Opaque pill, fully inside the gold frame and clear of its top trim.
   ctx.textAlign = 'left';
-  ctx.fillStyle = '#e8d5ff';
-  ctx.font = 'bold 14px system-ui, sans-serif';
+  ctx.font = 'bold 13px system-ui, sans-serif';
   const need = Math.max(0, run.ringsTotal - run.ringsHit);
-  ctx.fillText('RINGS TO CLEAR VAULT: ' + need + '  ·  RINGS HIT ' + run.ringsHit + '  ·  CATCHES ' + run.catches, 24, 116);
+  const objText = 'RINGS TO CLEAR VAULT: ' + need + '  ·  RINGS HIT ' + run.ringsHit + '  ·  CATCHES ' + run.catches;
+  const ow = ctx.measureText(objText).width;
+  ctx.fillStyle = 'rgba(14,6,22,0.85)';
+  roundRect(ctx, 16, 126, ow + 20, 24, 8); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,214,102,0.5)'; ctx.lineWidth = 1;
+  roundRect(ctx, 16, 126, ow + 20, 24, 8); ctx.stroke();
+  ctx.fillStyle = '#e8d5ff';
+  ctx.fillText(objText, 26, 142);
   ctx.restore();
 }
 
@@ -75,9 +82,9 @@ export function drawModuleRail(ctx, run) {
   ctx.textAlign = 'left';
   ctx.fillStyle = '#c9a8ff';
   ctx.font = 'bold 12px system-ui, sans-serif';
-  ctx.fillText('MODULES', 16, 150);
+  ctx.fillText('MODULES', 16, 180);
   run.modulesOwned.forEach((id, i) => {
-    const y = 164 + i * 30;
+    const y = 194 + i * 30;
     ctx.fillStyle = 'rgba(26,11,46,0.9)';
     ctx.strokeStyle = '#ffd700'; ctx.lineWidth = 1;
     roundRect(ctx, 12, y, 66, 24, 6); ctx.fill(); ctx.stroke();
@@ -108,11 +115,11 @@ export function drawMessage(ctx, run) {
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.fillStyle = 'rgba(14,6,22,0.88)';
   const w = ctx.measureText(run.message).width + 48;
-  roundRect(ctx, W / 2 - w / 2, 556, w, 34, 8); ctx.fill();
+  roundRect(ctx, W / 2 - w / 2, 590, w, 34, 8); ctx.fill();
   ctx.strokeStyle = '#ffd700'; ctx.lineWidth = 2;
-  roundRect(ctx, W / 2 - w / 2, 556, w, 34, 8); ctx.stroke();
+  roundRect(ctx, W / 2 - w / 2, 590, w, 34, 8); ctx.stroke();
   ctx.fillStyle = '#ffe066';
   ctx.font = 'bold 17px system-ui, sans-serif';
-  ctx.fillText(run.message, W / 2, 574);
+  ctx.fillText(run.message, W / 2, 607);
   ctx.restore();
 }
