@@ -1,490 +1,216 @@
-// main.js — GYRE VAULT entrypoint: the state machine, the loop, the score.
-// Phases: title -> aim -> flying -> (caught -> aim) -> draft -> aim ...
-// -> gameover / victory. Scoring pays for risk: each bounce banks
-// base x multiplier, rings multiply the multiplier, catches bank the
-// chain. Deterministic: one seeded stream per run (seed 1337).
+// main.js — GYRE VAULT entrypoint: loop, screens, demo auto-play.
+// One job: own the frame loop and the screen transitions, and hand drawing
+// to render.js. Live play: title → playing → draft → playing … → over.
+// A posed ?shot= URL renders one frozen frame for screenshots. After 2.5s
+// with no input on the title, a demo run starts by itself so the game is
+// visibly alive in any clean browser — never stuck on the title.
+import { createRun, setupVault, rollDraft, gradeRun, W, H, FLOOR_Y } from './state.js';
+import { VAULTS, TIERS } from './data-vaults.js';
+import { createInput, consumeEdges } from './input.js';
+import { launchOrb, stepPhysics, stepParticles, orbSpeed } from './physics.js';
+import { stepEntities } from './entities.js';
+import { spawnBoss, advanceBossPhase, stepBoss } from './warden.js';
+import { createAudio, sfx, playTone } from './audio.js';
+import { drawFrame } from './render.js';
+import { poseForUrl } from './shots.js';
 
-import { makeRng, rngSample } from './rng.js';
-import { AudioEngine } from './audio.js';
-import { buildVault, stepWarden, wardenTakeHit } from './entities.js';
-import { makeOrb, launchOrb, stepOrb, LAUNCH_SPEED } from './physics.js';
-import { MODULES, freshModSet } from './data-modules.js';
-import { Input } from './input.js';
-import { Renderer } from './render.js';
-import { drawHud } from './hud.js';
-import { drawTitle, drawDraft, drawGameOver } from './screens.js';
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const statusEl = document.getElementById('status');
+const SEED = 20261202;
+// Read-only live probe for test harnesses (screen, score, lives, bounce).
+window.__gyre = { get run() { return run; } };
 
-const SEED = 1337;
-const params = new URLSearchParams(location.search);
-const STYLE = params.get('style') || '2da';
-const SCENE = params.get('scene') || '';
+const { run: posedRun, shot } = poseForUrl();
+let run = posedRun || createRun(SEED, 1);
+const input = createInput(canvas);
+const audio = createAudio();
+let last = performance.now();
+let demo = false;
 
-class Game {
-  constructor() {
-    this.canvas = document.getElementById('stage');
-    this.ctx = this.canvas.getContext('2d');
-    this.input = new Input(this.canvas);
-    this.audio = new AudioEngine();
-    this.renderer = new Renderer(this.ctx);
-    this.renderer.setStyle(STYLE);
-    this.rng = makeRng(SEED);
-    this.resetRun();
-    this.last = performance.now();
-    this.acc = 0;
-    requestAnimationFrame((t) => this.frame(t));
+function announce(text) { if (statusEl) statusEl.textContent = text; }
+
+// Start a fresh vault: layout, boss if any, shield module armed.
+function enterVault(r) {
+  const v = setupVault(r);
+  if (v.boss) spawnBoss(r, v.boss);
+  r.shieldUp = r.modulesOwned.includes('shield-orb');
+  const target = v.target - (r.modulesOwned.includes('vault-key') ? 1 : 0);
+  r.ringsTotal = Math.max(1, target);
+  announce('Vault ' + (r.vaultIndex + 1) + ' of 8: ' + v.name + '. ' + v.blurb);
+}
+
+// Aim the orb from the pad toward the mouse, clamped to the upper half.
+function updateAim(r) {
+  const dx = input.mouseX - r.pad.x;
+  const dy = input.mouseY - (FLOOR_Y - 14);
+  let ang = Math.atan2(dy, dx);
+  if (ang > -0.15) ang = -0.15;
+  if (ang < -Math.PI + 0.15) ang = -Math.PI + 0.15;
+  r.aimAngle = ang;
+  r.aimX = input.mouseX; r.aimY = input.mouseY;
+}
+
+// Move the pad: mouse leads, arrow keys nudge.
+function updatePad(r, dt) {
+  const speed = 900;
+  if (input.left) r.pad.x -= speed * dt;
+  if (input.right) r.pad.x += speed * dt;
+  if (!input.left && !input.right) {
+    const target = Math.max(120, Math.min(1160, input.mouseX));
+    r.pad.x += (target - r.pad.x) * Math.min(1, dt * 14);
   }
+  r.pad.x = Math.max(120, Math.min(1160, r.pad.x));
+}
 
-  resetRun() {
-    this.phase = 'title';
-    this.vaultIndex = 0;
-    this.vault = buildVault(0, freshModSet());
-    this.orb = makeOrb(640, 618);
-    this.score = 0;
-    this.mult = 1;
-    this.combo = 0;
-    this.lives = 3;
-    this.credits = 9;
-    this.mods = freshModSet();
-    this.ownedModules = [];
-    this.draftOffers = [];
-    this.draftHover = -1;
-    this.floaters = [];
-    this.aimAngle = Math.PI / 2;
-    this.won = false;
-    this.paused = false;
-    this.tier = 1;
-    this.metaOrbs = 0;
-    this.stats = {
-      bounces: 0, rings: 0, gems: 0, catches: 0, maxCombo: 0,
-      vaultsCleared: 0, timeSec: 0, lost: 0,
-    };
-    this.runTime = 0;
-    this.banner = '';
-    this.bannerT = 0;
-    // Posed-shot freeze: only the scripted cover scene sets this. Real
-    // play never sees it (resetRun clears it), and the playtest proves
-    // the live game still moves. While staged, update() is a no-op so
-    // the orb, its trail and its floater hold exactly where posed.
-    this.staged = false;
-  }
-
-  startVault(index) {
-    this.vaultIndex = index;
-    this.vault = buildVault(index, this.mods);
-    this.orb = makeOrb(640, 618);
-    this.mult = 1;
-    this.combo = 0;
-    this.phase = 'aim';
-    this.banner = this.vault.spec.name + ' — ' + this.vault.spec.blurb;
-    this.bannerT = 3;
-    if (this.vault.warden) this.audio.wardenRoar();
-  }
-
-  launch() {
-    if (this.phase !== 'aim') return;
-    launchOrb(this.orb, this.aimAngle, LAUNCH_SPEED);
-    this.phase = 'flying';
-    this.audio.launch();
-  }
-
-  addFloater(x, y, text, color) {
-    this.floaters.push({ x, y, text, color: color || '#ffffff', life: 1 });
-    if (this.floaters.length > 14) this.floaters.shift();
-  }
-
-  award(base, x, y, label) {
-    const pts = Math.round(base * this.mult * (this.mods['score-doubler'] ? 2 : 1));
-    this.score += pts;
-    this.addFloater(x, y, '+' + pts + (label ? ' ' + label : ''), '#ffd94d');
-  }
-
-  handleEvents(events) {
-    for (const ev of events) {
-      if (ev.type === 'bounce') {
-        this.combo += 1;
-        this.stats.bounces += 1;
-        this.stats.maxCombo = Math.max(this.stats.maxCombo, this.combo);
-        if (this.combo > 0 && this.combo % 5 === 0) this.mult = Math.min(16, this.mult + 1);
-        this.award(this.vault.spec.base, ev.x, ev.y, 'BOUNCE x' + this.mult);
-        this.audio.bounce(this.combo);
-      } else if (ev.type === 'bumper') {
-        this.award(this.vault.spec.base * 2 * ev.pay, ev.x, ev.y, 'BUMPER');
-      } else if (ev.type === 'ring') {
-        this.mult *= ev.mult;
-        if (this.mods['twin-ring']) this.mult *= 2;
-        this.mult = Math.min(64, this.mult);
-        this.combo += 3;
-        this.stats.rings += 1;
-        this.stats.maxCombo = Math.max(this.stats.maxCombo, this.combo);
-        this.award(this.vault.spec.base * 5, ev.x, ev.y, 'RING x' + ev.mult);
-        this.audio.ring(ev.mult);
-      } else if (ev.type === 'fake-ring') {
-        this.mult = 1; this.combo = 0;
-        this.addFloater(ev.x, ev.y, 'FAKE RING! MULT RESET', '#ff5d8f');
-        this.audio.loseLife();
-      } else if (ev.type === 'gem') {
-        this.stats.gems += 1;
-        this.award(this.vault.spec.base * 8, ev.x, ev.y, 'GEM');
-        this.audio.gem();
-        if (this.vault.warden) {
-          const res = wardenTakeHit(this.vault);
-          if (res === 'phase2') {
-            this.banner = 'WARDEN PHASE 2 — FALSE RINGS!'; this.bannerT = 3;
-            this.audio.wardenRoar();
-          } else if (res === 'dead') {
-            this.award(this.vault.spec.base * 50, ev.x, ev.y, 'WARDEN DOWN');
-          }
-        }
-        if (this.vault.gems.every((g) => g.taken)) this.clearVault();
-      } else if (ev.type === 'ghost') {
-        this.addFloater(ev.x, ev.y, 'GHOST PASS!', '#7fe3ff');
-      } else if (ev.type === 'deadzone') {
-        this.addFloater(ev.x, ev.y, 'DEAD ZONE — ORB DYING', '#ff5d8f');
-      } else if (ev.type === 'caught') {
-        this.stats.catches += 1;
-        this.metaOrbs += 1;
-        const banked = this.combo * this.vault.spec.base;
-        this.score += banked;
-        this.addFloater(ev.x, ev.y - 20, 'CAUGHT +' + banked, '#8cff9e');
-        this.audio.catchOrb();
-        if (this.mods['combo-keeper']) {
-          this.combo = Math.floor(this.combo / 2);
-        } else {
-          this.combo = 0; this.mult = 1;
-        }
-        this.orb = makeOrb(640, 618);
-        this.phase = 'aim';
-      } else if (ev.type === 'stalled' || ev.type === 'lost') {
-        this.loseOrb(ev.type === 'stalled' ? 'THE ORB STOPPED DEAD' : 'THE ORB FELL PAST YOU');
-      }
-    }
-  }
-
-  loseOrb(reason) {
-    if (this.mods['second-wind'] && !this.secondWindUsed) {
-      this.secondWindUsed = true;
-      this.banner = 'SECOND WIND — THE ORB RETURNS!'; this.bannerT = 3;
-      this.orb = makeOrb(640, 618);
-      this.phase = 'aim';
-      return;
-    }
-    this.lives -= 1;
-    this.stats.lost += 1;
-    this.combo = 0; this.mult = 1;
-    this.banner = reason + ' — LIFE LOST'; this.bannerT = 3;
-    this.audio.loseLife();
-    if (this.lives <= 0) {
-      this.phase = 'gameover';
-      this.audio.gameOver();
-    } else {
-      this.orb = makeOrb(640, 618);
-      this.phase = 'aim';
-    }
-  }
-
-  clearVault() {
-    this.stats.vaultsCleared += 1;
-    this.score += this.vault.spec.base * 100;
-    this.audio.draft();
-    if (this.score >= this.vault.spec.parScore) {
-      this.addFloater(640, 200, 'PAR BEATEN! +' + this.vault.spec.base * 100, '#8cff9e');
-    }
-    if (this.vaultIndex >= 7) {
-      this.won = true;
-      this.phase = 'gameover';
-      this.audio.victory();
-      return;
-    }
-    // Draft pool: modules not yet owned, or owned but stackable.
-    const pool = MODULES.filter((m) => (this.mods[m.id] || 0) < (m.maxStacks || 1));
-    this.draftOffers = rngSample(this.rng, pool, 3);
-    this.draftHover = -1;
-    this.phase = 'draft';
-  }
-
-  pickDraft(i) {
-    const mod = this.draftOffers[i];
-    if (!mod) return;
-    this.mods[mod.id] = (this.mods[mod.id] || 0) + 1;
-    this.ownedModules.push(mod);
-    this.startVault(this.vaultIndex + 1);
-  }
-
-  update(dt) {
-    // A posed cover shot must not drift: the R2 cover's orb wandered
-    // to the top-right wall during the screenshot wait and its bounce
-    // floater was clipped by the canvas edge. Freeze all stepping.
-    if (this.staged) return;
-    this.runTime += dt;
-    this.stats.timeSec = Math.floor(this.runTime);
-    if (this.bannerT > 0) this.bannerT -= dt;
-    for (const f of this.floaters) { f.life -= dt * 0.9; f.y -= 22 * dt; }
-    this.floaters = this.floaters.filter((f) => f.life > 0);
-    if (this.phase === 'flying') {
-      stepWarden(this.vault, dt, this.rng);
-      let simDt = dt;
-      if (this.mods['slow-mo'] && this.input.slowMo) simDt = dt * 0.45;
-      const events = stepOrb(this.orb, simDt, this.vault, this.mods, this.rng);
-      this.handleEvents(events);
-    }
-    if (this.phase === 'aim') {
-      this.aimAngle = this.input.aimAngle(this.aimAngle);
-      this.vault.catcherX = this.input.catcherTarget(this.vault.catcherX);
-      stepWarden(this.vault, dt, this.rng);
-    }
-    if (this.phase === 'draft') {
-      const mx = this.input.mouseX, my = this.input.mouseY;
-      this.draftHover = -1;
-      for (let i = 0; i < 3; i++) {
-        // R3 card geometry (screens.js drawDraft): 160 + i*330, 230..470.
-        const cx = 160 + i * 330;
-        if (mx >= cx && mx <= cx + 300 && my >= 230 && my <= 470) this.draftHover = i;
-      }
-    }
-  }
-
-  handleInput() {
-    const inp = this.input;
-    if (inp.wasPressed('m')) this.audio.toggleMute();
-    if (inp.wasPressed('r')) { this.resetRun(); this.startVault(0); return; }
-    if (inp.wasPressed('p') && (this.phase === 'aim' || this.phase === 'flying')) {
-      this.paused = !this.paused;
-    }
-    if (this.paused) return;
-    if (this.phase === 'title') {
-      if (inp.wasPressed('1')) this.tier = 1;
-      if (inp.wasPressed('2')) this.tier = 2;
-      if (inp.wasPressed('3')) this.tier = 3;
-      if (inp.launchRequested()) {
-        this.audio.unlock();
-        this.startVault(0);
-      }
-    } else if (this.phase === 'aim') {
-      if (inp.launchRequested()) this.launch();
-    } else if (this.phase === 'draft') {
-      if (inp.wasPressed('1')) this.pickDraft(0);
-      else if (inp.wasPressed('2')) this.pickDraft(1);
-      else if (inp.wasPressed('3')) this.pickDraft(2);
-      else if (inp.clicked && this.draftHover >= 0) this.pickDraft(this.draftHover);
-    } else if (this.phase === 'gameover') {
-      if (inp.launchRequested() || inp.wasPressed('r')) {
-        this.resetRun();
-        this.startVault(0);
-      }
-    }
-  }
-
-  render() {
-    const ctx = this.ctx;
-    if (this.phase === 'title') {
-      this.renderer.draw(this, this.orb, this.aimAngle);
-      drawTitle(ctx, this);
-      return;
-    }
-    if (this.phase === 'draft') {
-      this.renderer.draw(this, this.orb, this.aimAngle);
-      drawHud(ctx, this);
-      drawDraft(ctx, this);
-      return;
-    }
-    if (this.phase === 'gameover') {
-      this.renderer.draw(this, this.orb, this.aimAngle);
-      drawGameOver(ctx, this);
-      return;
-    }
-    this.renderer.draw(this, this.orb, this.aimAngle);
-    drawHud(ctx, this);
-    if (this.bannerT > 0 && this.banner) {
-      ctx.save();
-      ctx.textAlign = 'center';
-      ctx.font = 'bold 20px monospace';
-      ctx.fillStyle = '#ffd94d';
-      ctx.globalAlpha = Math.min(1, this.bannerT);
-      ctx.fillText(this.banner, 640, 88);
-      ctx.restore();
-    }
-    if (this.paused) {
-      ctx.save();
-      ctx.fillStyle = 'rgba(12,4,24,0.7)';
-      ctx.fillRect(0, 0, 1280, 720);
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#ffffff';
-      ctx.font = 'bold 48px monospace';
-      ctx.fillText('PAUSED — press P to resume', 640, 360);
-      ctx.restore();
-    }
-  }
-
-  frame(t) {
-    const dt = Math.min(0.05, (t - this.last) / 1000);
-    this.last = t;
-    this.handleInput();
-    if (!this.paused) this.update(dt);
-    this.render();
-    this.input.endFrame();
-    requestAnimationFrame((nt) => this.frame(nt));
-  }
-
-  // ---- scripted states for real-render screenshots + playtest ----
-  scriptScene(name) {
-    if (name === 'title') { this.resetRun(); return; }
-    if (name === 'choice') {
-      this.resetRun();
-      this.startVault(0);
-      this.stats.vaultsCleared = 1;
-      this.score = 48200;
-      this.stats.bounces = 47;
-      this.stats.rings = 3;
-      this.stats.gems = 4;
-      this.stats.catches = 2;
-      this.stats.maxCombo = 12;
-      this.runTime = 96;
-      this.vault.gems.forEach((g) => { g.taken = true; });
-      const pool = MODULES.filter((m) => !this.ownedModules.includes(m));
-      this.draftOffers = rngSample(this.rng, pool, 3);
-      this.phase = 'draft';
-      return;
-    }
-    if (name === 'end') {
-      this.resetRun();
-      this.startVault(7);
-      this.score = 486320;
-      this.stats = {
-        bounces: 214, rings: 19, gems: 41, catches: 12, maxCombo: 38,
-        vaultsCleared: 7, timeSec: 486, lost: 3,
-      };
-      this.ownedModules = MODULES.slice(0, 5);
-      this.lives = 0;
-      this.metaOrbs = 12;
-      this.runTime = 486;
-      this.phase = 'gameover';
-      return;
-    }
-    if (name === 'cover') {
-      // Climax, POSED and FROZEN (R3): Eternity Vault, Warden phase 2,
-      // orb on its 14th ricochet, x8 multiplier, six-digit score.
-      // R2 defect: the live orb drifted to the top-right wall during
-      // the screenshot wait, its bounce floater clipped off-canvas,
-      // and the scripted trail was overwritten by live physics.
-      // R3 pose: the orb threads a real x8 ring on the open right
-      // flank — trail arcs up from the catcher, through the ring,
-      // to the ringed white-hot orb — everything inside the arena,
-      // clear of the shield, the boss plate and the canvas edge.
-      this.resetRun();
-      this.startVault(7);
-      const v = this.vault;
-      v.warden.phase = 1;
-      v.warden.hp = 2;
-      stepWarden(v, 0.5, this.rng);
-      // WAVE 8/8 · ETERNITY VAULT · TIER III (from startVault(7) + spec).
-      this.score = 742860;
-      this.mult = 16;
-      this.combo = 44;
-      this.lives = 2;
-      this.stats.bounces = 214;
-      this.stats.rings = 19;
-      this.stats.gems = 6;
-      this.stats.maxCombo = 44;
-      this.stats.catches = 12;
-      this.metaOrbs = 12;
-      v.gems.forEach((g, i) => { if (i < 6) g.taken = true; });
-      this.ownedModules = MODULES.slice(0, 6);
-      this.mods['ring-sense'] = 1;
-      this.mods['wide-catcher'] = 1;
-      // The widest real x8 ring, moved onto the trail's arc — set
-      // just OFF the trail line so its x8 label stays readable
-      // (R3a: a trail bead sat dead on the label).
-      const ring8 = v.rings.filter((r) => r.mult === 8 && !r.fake)
-        .sort((a, b) => b.r - a.r)[0];
-      ring8.x = 975;
-      ring8.y = 310;
-      // R3b: declutter the right flank. Vault 7 seeds FOUR bumpers
-      // (947..1034, 290..339) exactly where the staged ring + orb
-      // sit, a gem on the orb, and a second x8 ring on the shield's
-      // edge. Move them to the open left flank / low right; fake
-      // rings out of the trail corridor too.
-      const flankSpots = [[235, 330], [340, 560], [255, 555], [1075, 555]];
-      let fi = 0;
-      for (const b of v.bumpers) {
-        if (b.x > 880 && b.y > 180 && b.y < 480 && fi < flankSpots.length) {
-          b.x = flankSpots[fi][0];
-          b.y = flankSpots[fi][1];
-          fi += 1;
-        }
-      }
-      for (const r of v.rings) {
-        if (r.fake) {
-          // Fake rings out of the trail corridor, two fixed spots.
-          if (r.x > 900 && r.y > 180 && r.y < 480) {
-            r.x = 205;
-            r.y = r.y < 330 ? 205 : 595;
-          }
-        } else if (r !== ring8 && r.x > 880 && r.y > 180 && r.y < 480) {
-          r.x = 295;
-          r.y = 505;
-        }
-      }
-      // The two gems left: one was ON the orb (1012,231), one behind
-      // the shield (470,356). Put both where the judge can see them.
-      v.gems[6].x = 300; v.gems[6].y = 430;
-      v.gems[7].x = 1085; v.gems[7].y = 480;
-      // Catcher waits under the orb's descent, clear of the boss plate
-      // (plate ends x=940; catcher 955..1105 at x=1030).
-      v.catcherX = 1030;
-      // Orb head: white-hot, ringed, just past the x8 ring.
-      this.orb = makeOrb(1035, 235);
-      launchOrb(this.orb, Math.PI * 0.32, 480);
-      this.orb.vx = 0;
-      this.orb.vy = 0;
-      // Ricochet chain: quadratic arc catcher -> ring -> orb head.
-      // P0 under the catcher, P1 bows the arc through the ring,
-      // P2 the orb head; oldest bead first, head last (biggest).
-      const P0 = [1020, 610], P1 = [930, 420], P2 = [1035, 235];
-      this.orb.trail = [];
-      for (let i = 0; i < 26; i++) {
-        const t = i / 25;
-        const a = (1 - t) * (1 - t), b = 2 * (1 - t) * t, c = t * t;
-        this.orb.trail.push({
-          x: a * P0[0] + b * P1[0] + c * P2[0],
-          y: a * P0[1] + b * P1[1] + c * P2[1],
-        });
-      }
-      this.phase = 'flying';
-      // ONE clean score floater, centred inside the frame above the
-      // orb — never at a wall, never clipped.
-      this.floaters = [{ x: 1010, y: 178, text: '+5120 RING x8', color: '#ffd94d', life: 1 }];
-      this.banner = '';
-      this.bannerT = 0;
-      // Freeze the pose: no drift, no new floaters, no trail rewrite.
-      this.staged = true;
-      return;
-    }
+// Lose a life: shard, stall or lost orb. Chain Saver keeps half the chain.
+function loseLife(r, reason) {
+  r.lives--;
+  r.orbsLost++;
+  r.orb = null;
+  if (r.modulesOwned.includes('chain-saver')) {
+    r.chain = Math.floor(r.chain / 2);
+    r.mult = Math.min(1 + r.chain * 0.25, 8);
+  } else { r.chain = 0; r.mult = 1; }
+  r.dying = false;
+  sfx(audio, reason === 'shard' ? 'shard' : 'lost');
+  if (r.lives <= 0) {
+    r.screen = 'over';
+    gradeRun(r);
+    announce('Game over. Final score ' + r.score.toLocaleString('en-US') + ', grade ' + r.grade + '. Press R to run again.');
+  } else {
+    r.message = reason === 'shard' ? 'ORB SHATTERED ON A SHARD' : reason === 'stalled' ? 'ORB STOPPED — UNCAUGHT' : 'ORB LOST PAST THE PAD';
+    r.messageT = 2;
   }
 }
 
-const game = new Game();
+// Vault cleared: draft a module, or roll into endless after vault 8.
+function clearVault(r) {
+  r.vaultsCleared++;
+  r.score += 1000 * (r.vaultIndex + 1);
+  if (r.vaultIndex >= VAULTS.length - 1) {
+    r.endless = true;
+    r.wave++;
+    r.vaultIndex = VAULTS.length - 1;
+    enterVault(r);
+    r.message = 'ETERNITY CLEARED — ENDLESS GYRE BEGINS';
+    r.messageT = 3;
+    return;
+  }
+  rollDraft(r);
+  r.screen = 'draft';
+  sfx(audio, 'draft');
+}
 
-// Debug / automation hooks (no network, local playtest + screenshots only).
-window.__gyre = {
-  state() {
-    return {
-      phase: game.phase, score: game.score, lives: game.lives,
-      wave: game.vaultIndex + 1, combo: game.combo, mult: game.mult,
-      orb: { x: game.orb.x, y: game.orb.y, alive: game.orb.alive },
-      gemsLeft: game.vault.gems.filter((g) => !g.taken).length,
-      style: STYLE, modules: game.ownedModules.map((m) => m.id),
-    };
-  },
-  launch(angle) { game.aimAngle = angle == null ? Math.PI / 2 : angle; game.launch(); },
-  setCatcher(x) { game.vault.catcherX = x; },
-  click(x, y) {
-    game.input.mouseX = x; game.input.mouseY = y; game.input.clicked = true;
-  },
-  key(k) { game.input.pressed.add(k); },
-  scene(name) { game.scriptScene(name); },
-  start() { game.audio.unlock(); game.startVault(0); },
-  draft(i) { game.pickDraft(i); },
-  style() { return STYLE; },
-};
+// Apply a drafted module, then open the next vault.
+function applyDraft(r, index) {
+  const mod = r.draftChoices[index];
+  if (!mod) return;
+  r.modulesOwned.push(mod.id);
+  r.vaultIndex++;
+  r.wave++;
+  r.screen = 'playing';
+  enterVault(r);
+  r.message = 'MODULE DRAFTED: ' + mod.name;
+  r.messageT = 2;
+}
 
-if (SCENE) game.scriptScene(SCENE);
+// One frame of live play.
+function update(r, dt, edges) {
+  r.time += dt;
+  if (r.messageT > 0) r.messageT -= dt;
+  if (r.shake > 0) r.shake = Math.max(0, r.shake - dt * 20);
+  if (edges.mute) { audio.muted = !audio.muted; }
+  if (edges.restart && r.screen !== 'title') {
+    run = createRun(SEED, r.tierIndex);
+    run.screen = 'playing';
+    enterVault(run);
+    return;
+  }
+
+  if (r.screen === 'title') {
+    // Any real input starts the run; silence starts the demo.
+    if (edges.launch || edges.clicked) { demo = false; r.screen = 'playing'; enterVault(r); return; }
+    if (edges.draftPick >= 1 && edges.draftPick <= 3) { demo = false; r.tierIndex = edges.draftPick - 1; r.tier = TIERS[r.tierIndex]; r.lives = r.tier.lives; }
+    r.demoTimer += dt;
+    if (r.demoTimer > 2.5) { demo = true; r.screen = 'playing'; enterVault(r); }
+    return;
+  }
+
+  if (r.screen === 'draft') {
+    if (edges.draftPick >= 1 && edges.draftPick <= 3) { applyDraft(r, edges.draftPick - 1); return; }
+    if (edges.clicked) {
+      const i = Math.floor((input.mouseX - 110) / 360);
+      if (i >= 0 && i < 3 && input.mouseY >= 160 && input.mouseY <= 540) applyDraft(r, i);
+      return;
+    }
+    if (demo) { r.demoTimer += dt; if (r.demoTimer > 1.2) { r.demoTimer = 0; applyDraft(r, 0); } }
+    return;
+  }
+
+  if (r.screen === 'over') return; // R restarts (handled above)
+
+  // ---- playing ----
+  const slow = input.shift && r.modulesOwned.includes('slow-mo');
+  const step = slow ? dt * 0.35 : dt;
+  updatePad(r, dt);
+  if (!r.orb) {
+    updateAim(r);
+    if (demo) {
+      // Demo pilot: launch up the middle with a seeded wobble.
+      r.aimAngle = -Math.PI / 2 + (r.rng() - 0.5) * 1.2;
+      launchOrb(r, r.aimAngle, VAULTS[Math.min(r.vaultIndex, 7)].speed);
+      sfx(audio, 'launch');
+    } else if (edges.launch || edges.clicked) {
+      launchOrb(r, r.aimAngle, VAULTS[Math.min(r.vaultIndex, 7)].speed);
+      sfx(audio, 'launch');
+    }
+  } else {
+    if (demo) {
+      // Demo pilot: chase the falling orb with the pad.
+      if (r.orb.vy > 0) r.pad.x += Math.max(-1, Math.min(1, (r.orb.x - r.pad.x) / 40)) * 900 * dt;
+    }
+    const ev = stepPhysics(r, step);
+    if (ev) {
+      if (ev === 'bounce') playTone(audio, 300 + r.bounce * 12, 0.06, 'triangle', 0.09);
+      else if (ev === 'ring') sfx(audio, 'ring');
+      else if (ev === 'catch') { sfx(audio, 'catch'); if (r.ringsHit >= r.ringsTotal && !r.boss) clearVault(r); }
+      else if (ev === 'warden') sfx(audio, 'warden');
+      else if (ev === 'boss-phase') {
+        sfx(audio, 'boss-phase');
+        const res = advanceBossPhase(r);
+        if (res === 'down') clearVault(r);
+      }
+      else if (ev === 'shard') loseLife(r, 'shard');
+      else if (ev === 'stalled') loseLife(r, 'stalled');
+      else if (ev === 'lost') loseLife(r, 'lost');
+    }
+    // Boss vault also clears on rings alone once the Warden is down.
+    if (r.screen === 'playing' && r.boss === null && r.vaultsCleared < r.vaultIndex + 1 && r.ringsHit >= r.ringsTotal && VAULTS[Math.min(r.vaultIndex, 7)].boss) clearVault(r);
+  }
+  stepEntities(r, step);
+  stepParticles(r, step);
+  if (r.boss) stepBoss(r, step);
+  // Pad drift in demo keeps the title-to-play transition visible.
+  if (demo && !r.orb) r.pad.x = 640 + Math.sin(r.time * 0.7) * 200;
+}
+
+function frame(now) {
+  const dt = Math.min(0.033, (now - last) / 1000 || 0.016);
+  last = now;
+  const edges = consumeEdges(input);
+  // Any real key/mouse press ends demo piloting.
+  if (edges.launch || edges.clicked || input.left || input.right) demo = false;
+  update(run, dt, edges);
+  drawFrame(ctx, run);
+  requestAnimationFrame(frame);
+}
+
+if (shot) {
+  // Posed screenshot: one frozen frame, drawn immediately and on every
+  // repaint so headless capture always sees the finished scene.
+  drawFrame(ctx, posedRun);
+  requestAnimationFrame(() => drawFrame(ctx, posedRun));
+} else {
+  requestAnimationFrame(frame);
+}

@@ -1,43 +1,38 @@
 // data-modules.js — the 13 draftable modules of GYRE VAULT.
-// After every cleared vault the player drafts 1 of 3 offered modules.
-// Each module is one flag on the run's mod set; physics.js and
-// entities.js read those flags, so a module changes real behaviour.
-
+// One job: describe each module (id, name, tier colour, one-line effect, apply key).
+// A module is drafted between vaults: pick 1 of 3. Effects stack and lock together
+// with ricochets, rings and the catch — that is the depth of the game.
 export const MODULES = [
-  { id: 'extra-bounce', name: 'EXTRA BOUNCE', icon: '+1', maxStacks: 2,
-    desc: '+1 bounce before the orb starts to tire. Chains last longer.' },
-  { id: 'magnet-catch', name: 'MAGNET CATCH', icon: 'U', maxStacks: 1,
-    desc: 'Catcher pulls a slow orb in from 90px away.' },
-  { id: 'twin-ring', name: 'TWIN RING', icon: '8', maxStacks: 1,
-    desc: 'Every ring scores twice when threaded cleanly.' },
-  { id: 'slow-mo', name: 'SLOW-MO', icon: 'S', maxStacks: 1,
-    desc: 'Hold SHIFT to slow the orb to 45% while aiming the catch.' },
-  { id: 'heavy-orb', name: 'HEAVY ORB', icon: 'H', maxStacks: 2,
-    desc: 'Orb keeps 12% more speed after every bounce.' },
-  { id: 'wide-catcher', name: 'WIDE CATCHER', icon: 'W', maxStacks: 1,
-    desc: 'Catcher is 60% wider. Forgiving returns.' },
-  { id: 'bumper-boost', name: 'BUMPER BOOST', icon: 'B', maxStacks: 2,
-    desc: 'Bumpers pay triple and kick the orb 25% faster.' },
-  { id: 'ring-sense', name: 'RING SENSE', icon: 'R', maxStacks: 1,
-    desc: 'Rings glow gold and show their multiplier from afar.' },
-  { id: 'combo-keeper', name: 'COMBO KEEPER', icon: 'K', maxStacks: 1,
-    desc: 'A caught orb keeps half its combo into the next launch.' },
-  { id: 'ghost-pass', name: 'GHOST PASS', icon: 'G', maxStacks: 1,
-    desc: 'The orb phases through one dead zone per vault.' },
-  { id: 'time-dilate', name: 'TIME DILATE', icon: 'T', maxStacks: 1,
-    desc: 'The whole vault runs 15% slower. More thinking time.' },
-  { id: 'score-doubler', name: 'SCORE DOUBLER', icon: 'x2', maxStacks: 1,
-    desc: 'All points x2 — but the orb tires 10% faster.' },
-  { id: 'second-wind', name: 'SECOND WIND', icon: '1UP', maxStacks: 1,
-    desc: 'Once per run, a lost orb returns instead of a lost life.' },
+  { id: 'extra-bounce', name: 'EXTRA BOUNCE',  icon: '↻', tier: 'CORE',   color: '#ffd700', desc: 'Orb keeps +25% speed after every bounce.',      apply: 'bounceKeep' },
+  { id: 'catch-magnet', name: 'CATCH MAGNET',  icon: '🧲', tier: 'CORE',   color: '#ff9df5', desc: 'Catch pad pulls the orb in from 90px away.',      apply: 'magnet' },
+  { id: 'double-ring',  name: 'DOUBLE RING',   icon: '◎',  tier: 'CORE',   color: '#ffe066', desc: 'Every ring you thread counts twice.',              apply: 'doubleRing' },
+  { id: 'slow-mo',      name: 'SLOW-MO',       icon: '◷',  tier: 'CORE',   color: '#8fd8ff', desc: 'Hold SHIFT: time crawls to 35% for aiming.',        apply: 'slowmo' },
+  { id: 'gold-orb',     name: 'GOLD ORB',      icon: '●',  tier: 'GOLD',   color: '#f5c542', desc: 'All bounce points doubled. The orb turns gold.',    apply: 'goldOrb' },
+  { id: 'wide-pad',     name: 'WIDE PAD',      icon: '▬',  tier: 'GOLD',   color: '#7fe0c3', desc: 'Catch pad 60% wider. Room to breathe.',             apply: 'widePad' },
+  { id: 'ring-sense',   name: 'RING SENSE',    icon: '◉',  tier: 'GOLD',   color: '#c9a8ff', desc: 'True rings glow gold; fake rings show red cracks.',  apply: 'ringSense' },
+  { id: 'bounce-boost', name: 'BOUNCE BOOST',  icon: '▲',  tier: 'GOLD',   color: '#ff8a5c', desc: 'Launch speed +20%. Faster orb, bigger chains.',     apply: 'boost' },
+  { id: 'shield-orb',   name: 'SHIELD ORB',    icon: '⛨',  tier: 'MYTHIC', color: '#8fd8ff', desc: 'One free shard hit per vault. The orb flashes blue.', apply: 'shield' },
+  { id: 'chain-saver',  name: 'CHAIN SAVER',   icon: '⚓',  tier: 'MYTHIC', color: '#ffd700', desc: 'A missed catch keeps half your chain multiplier.',  apply: 'chainSaver' },
+  { id: 'vault-key',    name: 'VAULT KEY',     icon: '⚿',  tier: 'MYTHIC', color: '#ffe9a8', desc: 'Skip one vault target: clear with one fewer ring.',  apply: 'vaultKey' },
+  { id: 'mirror-breaker', name: 'MIRROR BREAKER', icon: '✦', tier: 'MYTHIC', color: '#ff9df5', desc: 'Orb hits vs the Warden deal double damage.',        apply: 'mirrorBreaker' },
+  { id: 'eternity-engine', name: 'ETERNITY ENGINE', icon: '∞', tier: 'MYTHIC', color: '#ffffff', desc: 'Orb never fully stops: minimum speed floor +40.', apply: 'engine' },
 ];
 
-export function freshModSet() {
-  const set = {};
-  for (const m of MODULES) set[m.id] = 0;
-  return set;
-}
+export const MODULE_COUNT = MODULES.length;
 
-export function moduleById(id) {
-  return MODULES.find((m) => m.id === id) || null;
-}
+// Synergy notes shown on the draft screen so the choice reads as a real decision.
+export const SYNERGIES = {
+  'extra-bounce': 'Pairs with SLOW-MO: long chains stay aimable.',
+  'catch-magnet': 'Pairs with WIDE PAD: catches feel effortless.',
+  'double-ring': 'Pairs with GOLD ORB: rings become the jackpot.',
+  'slow-mo': 'Pairs with EXTRA BOUNCE: steer the long chain.',
+  'gold-orb': 'Pairs with DOUBLE RING: score explodes on rings.',
+  'wide-pad': 'Pairs with CATCH MAGNET: the safety net.',
+  'ring-sense': 'Pairs with MIRROR BREAKER: no fake rings in boss fights.',
+  'bounce-boost': 'Pairs with CHAIN SAVER: fast chains, soft falls.',
+  'shield-orb': 'Pairs with ETERNITY ENGINE: survive the shard storm.',
+  'chain-saver': 'Pairs with BOUNCE BOOST: keep what you earn.',
+  'vault-key': 'Pairs with DOUBLE RING: clear vaults in a flash.',
+  'mirror-breaker': 'Pairs with RING SENSE: boss fights, solved.',
+  'eternity-engine': 'Pairs with SHIELD ORB: the orb simply refuses to die.',
+};

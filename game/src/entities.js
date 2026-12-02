@@ -1,105 +1,99 @@
-// entities.js — builds a vault's live pieces from its parameter table.
-// Bumpers, rings, gems and walls are placed by the seeded stream, so
-// vault N always looks the same; the Warden (boss vaults) owns the
-// moving mirror walls, fake rings and dead zones of its two phases.
+// entities.js — rings, shards, walls and the catch pad as live entities.
+// One job: spawn, drift and draw the small actors of the vault (the Warden
+// himself lives in warden.js). Drift is seeded and time-based, never random.
+import { WALL_L, WALL_R, WALL_T, FLOOR_Y, W, H } from './state.js';
 
-import { makeRng, rngRange, rngInt } from './rng.js';
-import { vaultByIndex, WARDEN_PHASES } from './data-vaults.js';
-
-export const ARENA = { x0: 150, y0: 96, x1: 1130, y1: 648 };
-
-export function buildVault(index, mods) {
-  const spec = vaultByIndex(index);
-  const rng = makeRng(0x9e3779b9 ^ (index + 1) * 2654435761);
-  const bumpers = [];
-  for (let i = 0; i < spec.bumpers; i++) {
-    bumpers.push({
-      x: rngRange(rng, ARENA.x0 + 70, ARENA.x1 - 70),
-      y: rngRange(rng, ARENA.y0 + 70, ARENA.y1 - 170),
-      r: rngInt(rng, 15, 22), flash: 0,
-    });
+// Slide rings and shards gently so the vault feels alive but readable.
+export function stepEntities(run, dt) {
+  const t = run.time;
+  for (const ring of run.rings) {
+    ring.x += Math.sin(t * 0.6 + ring.phase) * ring.drift * dt;
+    ring.y += Math.cos(t * 0.45 + ring.phase) * 8 * dt;
+    ring.x = Math.max(WALL_L + 60, Math.min(WALL_R - 60, ring.x));
+    ring.y = Math.max(WALL_T + 50, Math.min(FLOOR_Y - 90, ring.y));
   }
-  const rings = spec.rings.map((r) => ({
-    x: rngRange(rng, ARENA.x0 + 90, ARENA.x1 - 90),
-    y: rngRange(rng, ARENA.y0 + 90, ARENA.y1 - 200),
-    r: r.r, mult: r.mult, hit: false, flash: 0, fake: false,
-  }));
-  const gems = [];
-  for (let i = 0; i < spec.gems; i++) {
-    gems.push({
-      x: rngRange(rng, ARENA.x0 + 60, ARENA.x1 - 60),
-      y: rngRange(rng, ARENA.y0 + 60, ARENA.y1 - 220),
-      r: 13, taken: false, spin: rngRange(rng, 0, Math.PI * 2),
-    });
+  for (const s of run.shards) {
+    s.spin += s.sp * dt;
+    s.y += Math.sin(t * 0.8 + s.spin) * 6 * dt;
   }
-  const vault = {
-    index, spec, arena: ARENA, bumpers, rings, gems,
-    walls: [], deadZones: [], catcherX: 640,
-    warden: null, cleared: false,
-  };
-  if (spec.boss) vault.warden = makeWarden(spec, rng);
-  return vault;
-}
-
-export function makeWarden(spec, rng) {
-  return {
-    name: spec.bossName, phase: 0, hp: 3, maxHp: 3,
-    phaseTimer: 0, wallAngle: rngRange(rng, 0, Math.PI),
-    wallLen: 210, cx: 640, cy: 360,
-    roarAt: 0,
-  };
-}
-
-// Advance the Warden: its mirror wall sweeps, phase 2 doubles the walls
-// and seeds fake rings + dead zones into the vault.
-export function stepWarden(vault, dt, rng) {
-  const w = vault.warden;
-  if (!w) return;
-  const phase = WARDEN_PHASES[w.phase];
-  w.phaseTimer += dt;
-  w.wallAngle += dt * 0.55 * phase.speed;
-  // The mirror wall breathes: its length pulses with the phase timer,
-  // so the safe gaps open and close on a readable rhythm.
-  const pulseLen = w.wallLen * (1 + 0.12 * Math.sin(w.phaseTimer * 1.7));
-  const walls = [];
-  for (let i = 0; i < phase.wallCount; i++) {
-    const a = w.wallAngle + (i * Math.PI) / Math.max(1, phase.wallCount);
-    const half = pulseLen / 2;
-    walls.push({
-      ax: w.cx - Math.cos(a) * half, ay: w.cy - Math.sin(a) * half,
-      bx: w.cx + Math.cos(a) * half, by: w.cy + Math.sin(a) * half,
-    });
-  }
-  vault.walls = walls;
-  // Phase 2 extras appear once, the moment phase 2 begins.
-  if (w.phase === 1 && vault.rings.filter((r) => r.fake).length === 0) {
-    for (let i = 0; i < phase.fakeRings; i++) {
-      vault.rings.push({
-        x: rngRange(rng, ARENA.x0 + 90, ARENA.x1 - 90),
-        y: rngRange(rng, ARENA.y0 + 90, ARENA.y1 - 200),
-        r: 26, mult: 8, hit: false, flash: 0, fake: true,
-      });
-    }
-    for (let i = 0; i < phase.deadZones; i++) {
-      vault.deadZones.push({
-        x: rngRange(rng, ARENA.x0 + 120, ARENA.x1 - 120),
-        y: rngRange(rng, ARENA.y0 + 120, ARENA.y1 - 240),
-        r: 52,
-      });
-    }
+  // Boss moving walls slide across the vault on their own rails.
+  for (const w of run.walls) {
+    w.x += w.vx * dt;
+    if (w.x < WALL_L + 40 || w.x + w.w > WALL_R - 40) w.vx *= -1;
   }
 }
 
-export function wardenTakeHit(vault) {
-  const w = vault.warden;
-  if (!w) return false;
-  w.hp -= 1;
-  if (w.hp <= 0) {
-    if (w.phase === 0) {
-      w.phase = 1; w.hp = 3; w.maxHp = 3; w.phaseTimer = 0;
-      return 'phase2';
-    }
-    return 'dead';
+// Draw one multiplier ring: gold hoop, value badge, hit flash, fake-ring cracks.
+export function drawRing(ctx, ring, sense) {
+  const flash = ring.flash || 0;
+  ctx.save();
+  ctx.translate(ring.x, ring.y);
+  ctx.lineWidth = ring.mult >= 8 ? 7 : 5;
+  ctx.strokeStyle = ring.fake ? '#ff5c7a' : (flash > 0 ? '#ffffff' : '#ffd700');
+  ctx.shadowColor = ring.fake ? '#ff5c7a' : '#ffd700';
+  ctx.shadowBlur = 14 + flash * 22;
+  ctx.beginPath(); ctx.arc(0, 0, ring.r, 0, Math.PI * 2); ctx.stroke();
+  ctx.shadowBlur = 0;
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+  ctx.beginPath(); ctx.arc(0, 0, ring.r - 8, 0, Math.PI * 2); ctx.stroke();
+  if (ring.fake && sense) {
+    ctx.strokeStyle = '#ff5c7a'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(-ring.r, -ring.r * 0.5); ctx.lineTo(ring.r, ring.r * 0.5); ctx.stroke();
   }
-  return 'hit';
+  // Value badge sits BELOW the ring so it never overlaps the hoop.
+  ctx.fillStyle = ring.fake ? '#ff5c7a' : '#1a0b2e';
+  ctx.strokeStyle = ring.fake ? '#ff5c7a' : '#ffd700';
+  ctx.lineWidth = 2;
+  roundRect(ctx, -26, ring.r + 6, 52, 22, 6); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = ring.fake ? '#ffffff' : '#ffe066';
+  ctx.font = 'bold 15px system-ui, sans-serif';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('x' + ring.mult, 0, ring.r + 17);
+  ctx.restore();
+}
+
+// Draw one mirror shard: a glinting diamond hazard.
+export function drawShard(ctx, s, t) {
+  ctx.save();
+  ctx.translate(s.x, s.y);
+  ctx.rotate(s.spin);
+  const glint = 0.55 + 0.45 * Math.sin(t * 3 + s.spin * 2);
+  ctx.fillStyle = 'rgba(200,230,255,' + (0.5 + glint * 0.4) + ')';
+  ctx.strokeStyle = '#ff8ab0';
+  ctx.lineWidth = 2;
+  ctx.shadowColor = '#ff8ab0'; ctx.shadowBlur = 10;
+  ctx.beginPath();
+  ctx.moveTo(0, -s.r); ctx.lineTo(s.r * 0.6, 0); ctx.lineTo(0, s.r); ctx.lineTo(-s.r * 0.6, 0);
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.restore();
+}
+
+// Draw the catch pad: gold cradle with a marked catch zone.
+export function drawPad(ctx, run) {
+  const pad = run.pad;
+  ctx.save();
+  ctx.fillStyle = 'rgba(255,214,102,0.16)';
+  ctx.fillRect(pad.x - pad.w / 2 - 14, FLOOR_Y - 6, pad.w + 28, 10);
+  const g = ctx.createLinearGradient(pad.x - pad.w / 2, 0, pad.x + pad.w / 2, 0);
+  g.addColorStop(0, '#8a5a1e'); g.addColorStop(0.5, '#ffd700'); g.addColorStop(1, '#8a5a1e');
+  ctx.fillStyle = g;
+  roundRect(ctx, pad.x - pad.w / 2, FLOOR_Y + 4, pad.w, 16, 8); ctx.fill();
+  ctx.strokeStyle = '#fff3b0'; ctx.lineWidth = 2;
+  roundRect(ctx, pad.x - pad.w / 2, FLOOR_Y + 4, pad.w, 16, 8); ctx.stroke();
+  ctx.fillStyle = '#ffe9a8';
+  ctx.font = 'bold 13px system-ui, sans-serif';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+  ctx.fillText('CATCH ZONE', pad.x, FLOOR_Y + 38);
+  ctx.restore();
+}
+
+export function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
 }
