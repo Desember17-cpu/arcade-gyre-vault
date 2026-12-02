@@ -186,16 +186,25 @@ export class Renderer {
         ctx.fillStyle = 'rgba(0,0,0,0.4)';
         ctx.beginPath(); ctx.arc(ring.x + 5, ring.y + 7, ring.r, 0, Math.PI * 2); ctx.fill();
       }
-      ctx.lineWidth = 4;
+      // Outer halo ring: a wide pale echo so rings read at thumbnail size.
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = sense;
+      ctx.globalAlpha = 0.45;
+      ctx.beginPath(); ctx.arc(ring.x, ring.y, ring.r + 9, 0, Math.PI * 2); ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = 8;
       ctx.strokeStyle = sense;
       if (this.style === '2da' || this.style === '3da') {
-        ctx.shadowColor = sense; ctx.shadowBlur = 14;
+        ctx.shadowColor = sense; ctx.shadowBlur = 24;
       }
       ctx.beginPath(); ctx.arc(ring.x, ring.y, ring.r, 0, Math.PI * 2); ctx.stroke();
       ctx.shadowBlur = 0;
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#ffffff';
+      ctx.beginPath(); ctx.arc(ring.x, ring.y, ring.r - 5, 0, Math.PI * 2); ctx.stroke();
       ctx.fillStyle = sense;
-      ctx.font = 'bold 15px monospace'; ctx.textAlign = 'center';
-      ctx.fillText('x' + ring.mult, ring.x, ring.y + 5);
+      ctx.font = 'bold 21px monospace'; ctx.textAlign = 'center';
+      ctx.fillText('x' + ring.mult, ring.x, ring.y + 7);
       ctx.restore();
     }
   }
@@ -237,17 +246,24 @@ export class Renderer {
           ctx.fillStyle = 'rgba(0,0,0,0.45)';
           ctx.beginPath(); ctx.arc(b.x + 4, b.y + 6, b.r, 0, Math.PI * 2); ctx.fill();
         }
-        ctx.fillStyle = flash > 0 ? '#ffffff' : '#6a3fb0';
+        // Bright halo so every bumper pops against the floor.
+        ctx.strokeStyle = 'rgba(183,140,255,0.65)'; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(b.x, b.y, b.r + 7, 0, Math.PI * 2); ctx.stroke();
+        const bg = ctx.createRadialGradient(b.x - 4, b.y - 5, 2, b.x, b.y, b.r + 4);
+        bg.addColorStop(0, flash > 0 ? '#ffffff' : '#d9bcff');
+        bg.addColorStop(0.55, flash > 0 ? '#ffffff' : '#8a5fd0');
+        bg.addColorStop(1, '#5b3a99');
+        ctx.fillStyle = bg;
         if (this.style === '2da' || this.style === '3da') {
-          ctx.shadowColor = '#b78cff'; ctx.shadowBlur = 10;
+          ctx.shadowColor = '#b78cff'; ctx.shadowBlur = 20;
         }
-        ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(b.x, b.y, b.r + 3, 0, Math.PI * 2); ctx.fill();
         ctx.shadowBlur = 0;
-        ctx.strokeStyle = '#e8d5a0'; ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2); ctx.stroke();
-        ctx.fillStyle = '#e8d5a0';
-        ctx.font = 'bold 12px monospace'; ctx.textAlign = 'center';
-        ctx.fillText('+', b.x, b.y + 4);
+        ctx.strokeStyle = '#ffe9a8'; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(b.x, b.y, b.r + 3, 0, Math.PI * 2); ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 17px monospace'; ctx.textAlign = 'center';
+        ctx.fillText('+', b.x, b.y + 6);
       }
       ctx.restore();
     }
@@ -256,26 +272,231 @@ export class Renderer {
   drawWarden(ctx, s) {
     const w = s.vault.warden;
     if (!w) return;
+    const cx = w.cx, cy = w.cy;
+    const phase2 = w.phase >= 1;
+    const bob = Math.sin(this.time * 1.6) * 4;
+    const glow = this.style === '2da' || this.style === '3da';
     ctx.save();
+
+    // ---- aura: a huge soft menace-glow behind the figure ----
+    const aura = ctx.createRadialGradient(cx, cy + bob, 30, cx, cy + bob, 330);
+    aura.addColorStop(0, 'rgba(255,93,143,0.50)');
+    aura.addColorStop(0.6, 'rgba(183,140,255,0.22)');
+    aura.addColorStop(1, 'rgba(255,93,143,0)');
+    ctx.fillStyle = aura;
+    ctx.fillRect(cx - 340, cy - 340 + bob, 680, 680);
+
+    // ---- legs / armoured skirt below the shield ----
+    ctx.fillStyle = '#2a1245';
+    ctx.strokeStyle = '#b78cff'; ctx.lineWidth = 3;
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(cx + side * 52, cy + 148 + bob);
+      ctx.lineTo(cx + side * 118, cy + 148 + bob);
+      ctx.lineTo(cx + side * 96, cy + 218 + bob);
+      ctx.lineTo(cx + side * 40, cy + 218 + bob);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+      // greave (boot) with a gold toe cap
+      ctx.fillStyle = '#3a1c5c';
+      ctx.fillRect(cx + side * 96 - (side > 0 ? 0 : 44), cy + 218 + bob, 44, 20);
+      ctx.fillStyle = '#f2c14e';
+      ctx.fillRect(cx + side * 96 - (side > 0 ? 0 : 50), cy + 230 + bob, 50, 10);
+      ctx.fillStyle = '#2a1245';
+    }
+
+    // ---- torso: broad armoured chest behind the shield ----
+    const torso = ctx.createLinearGradient(cx - 190, 0, cx + 190, 0);
+    torso.addColorStop(0, '#3a1c5c');
+    torso.addColorStop(0.5, '#6a3fb0');
+    torso.addColorStop(1, '#3a1c5c');
+    ctx.fillStyle = torso;
+    if (glow) { ctx.shadowColor = '#b78cff'; ctx.shadowBlur = 20; }
+    ctx.beginPath();
+    ctx.moveTo(cx - 185, cy + 165 + bob);
+    ctx.lineTo(cx - 205, cy - 60 + bob);
+    ctx.quadraticCurveTo(cx - 200, cy - 130 + bob, cx - 120, cy - 148 + bob);
+    ctx.lineTo(cx + 120, cy - 148 + bob);
+    ctx.quadraticCurveTo(cx + 200, cy - 130 + bob, cx + 205, cy - 60 + bob);
+    ctx.lineTo(cx + 185, cy + 165 + bob);
+    ctx.closePath(); ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = '#e8d5a0'; ctx.lineWidth = 3; ctx.stroke();
+    // chest plate seams + rivets
+    ctx.strokeStyle = 'rgba(232,213,160,0.55)'; ctx.lineWidth = 2;
+    for (const off of [-110, -55, 55, 110]) {
+      ctx.beginPath(); ctx.moveTo(cx + off, cy - 138 + bob); ctx.lineTo(cx + off * 0.9, cy + 150 + bob); ctx.stroke();
+    }
+    ctx.fillStyle = '#ffd94d';
+    for (const off of [-150, -75, 0, 75, 150]) {
+      ctx.beginPath(); ctx.arc(cx + off, cy - 120 + bob, 5, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // ---- pauldrons: giant spiked shoulder plates ----
+    for (const side of [-1, 1]) {
+      const px = cx + side * 218, py = cy - 118 + bob;
+      ctx.fillStyle = '#4a2680';
+      if (glow) { ctx.shadowColor = '#ff5d8f'; ctx.shadowBlur = 16; }
+      ctx.beginPath(); ctx.arc(px, py, 62, 0, Math.PI * 2); ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = '#f2c14e'; ctx.lineWidth = 4; ctx.stroke();
+      ctx.fillStyle = '#cfd6e4';
+      for (let k = 0; k < 3; k++) {
+        const sx = px + side * (18 + k * 20), sy = py - 44 + k * 10;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy); ctx.lineTo(sx + side * 26, sy - 22); ctx.lineTo(sx + side * 8, sy + 16);
+        ctx.closePath(); ctx.fill();
+      }
+      // arm reaching in to grip the shield edge
+      ctx.strokeStyle = '#6a3fb0'; ctx.lineWidth = 30; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(px - side * 20, py + 52);
+      ctx.quadraticCurveTo(cx + side * 218, cy + 60 + bob, cx + side * 228, cy + 26 + bob); ctx.stroke();
+      ctx.fillStyle = '#f2c14e';
+      ctx.beginPath(); ctx.arc(cx + side * 228, cy + 26 + bob, 17, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#14081f'; ctx.lineWidth = 2; ctx.stroke();
+    }
+
+    // ---- helmet: crowned helm with horns, plume and a glowing visor ----
+    const hy = cy - 196 + bob;
+    ctx.fillStyle = '#ffd94d';
+    for (const side of [-1, 1]) { // horns
+      ctx.beginPath();
+      ctx.moveTo(cx + side * 58, hy - 34);
+      ctx.quadraticCurveTo(cx + side * 128, hy - 78, cx + side * 138, hy - 138);
+      ctx.quadraticCurveTo(cx + side * 92, hy - 84, cx + side * 44, hy - 58);
+      ctx.closePath(); ctx.fill(); ctx.strokeStyle = '#8a6d12'; ctx.lineWidth = 2; ctx.stroke();
+    }
+    ctx.fillStyle = '#ff5d8f'; // plume
+    ctx.beginPath();
+    ctx.moveTo(cx - 12, hy - 96);
+    ctx.quadraticCurveTo(cx + 4, hy - 168, cx + 44, hy - 150);
+    ctx.quadraticCurveTo(cx + 22, hy - 108, cx + 26, hy - 88);
+    ctx.closePath(); ctx.fill();
+    const helm = ctx.createLinearGradient(cx, hy - 90, cx, hy + 66);
+    helm.addColorStop(0, '#8a5fd0'); helm.addColorStop(0.55, '#4a2680'); helm.addColorStop(1, '#2a1245');
+    ctx.fillStyle = helm;
+    if (glow) { ctx.shadowColor = '#ffd94d'; ctx.shadowBlur = 18; }
+    ctx.beginPath();
+    ctx.moveTo(cx - 66, hy + 62);
+    ctx.lineTo(cx - 70, hy - 30);
+    ctx.quadraticCurveTo(cx - 68, hy - 92, cx, hy - 96);
+    ctx.quadraticCurveTo(cx + 68, hy - 92, cx + 70, hy - 30);
+    ctx.lineTo(cx + 66, hy + 62);
+    ctx.closePath(); ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = '#ffd94d'; ctx.lineWidth = 4; ctx.stroke();
+    // crown spikes on the helm brow
+    ctx.fillStyle = '#ffd94d';
+    for (const off of [-42, 0, 42]) {
+      ctx.beginPath();
+      ctx.moveTo(cx + off - 10, hy - 78); ctx.lineTo(cx + off, hy - 116); ctx.lineTo(cx + off + 10, hy - 78);
+      ctx.closePath(); ctx.fill();
+    }
+    // visor: one burning eye-slit across the helm
+    ctx.fillStyle = '#14081f';
+    ctx.fillRect(cx - 52, hy - 6, 104, 22);
+    ctx.fillStyle = phase2 ? '#ff3355' : '#ff5d8f';
+    if (glow) { ctx.shadowColor = '#ff3355'; ctx.shadowBlur = 22; }
+    ctx.fillRect(cx - 46, hy, 92, 10);
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(cx, hy + 5, 5, 0, Math.PI * 2); ctx.fill();
+    // chin guard bars
+    ctx.strokeStyle = '#cfd6e4'; ctx.lineWidth = 3;
+    for (const off of [-28, 0, 28]) {
+      ctx.beginPath(); ctx.moveTo(cx + off, hy + 26); ctx.lineTo(cx + off, hy + 56); ctx.stroke();
+    }
+
+    // ---- THE MIRROR SHIELD: 470 wide (>1/3 of frame), centre stage ----
+    const sw = 470, sh = 330, sx0 = cx - sw / 2, sy0 = cy - 118 + bob;
+    ctx.save();
+    ctx.beginPath(); // shield silhouette: flat top, curved sides, bottom point
+    ctx.moveTo(sx0, sy0);
+    ctx.lineTo(sx0 + sw, sy0);
+    ctx.lineTo(sx0 + sw, sy0 + sh * 0.52);
+    ctx.quadraticCurveTo(sx0 + sw, sy0 + sh * 0.86, cx, sy0 + sh);
+    ctx.quadraticCurveTo(sx0, sy0 + sh * 0.86, sx0, sy0 + sh * 0.52);
+    ctx.closePath();
+    const mirror = ctx.createLinearGradient(sx0, sy0, sx0 + sw, sy0 + sh);
+    mirror.addColorStop(0, '#ffe9fb');
+    mirror.addColorStop(0.35, '#c9a7ff');
+    mirror.addColorStop(0.62, '#7fe3ff');
+    mirror.addColorStop(1, '#ff5d8f');
+    ctx.fillStyle = mirror;
+    if (glow) { ctx.shadowColor = '#ff5d8f'; ctx.shadowBlur = 30; }
+    ctx.fill();
+    ctx.clip();
+    ctx.shadowBlur = 0;
+    // mirror facets: diagonal light bands + a reflected orb glint
+    ctx.fillStyle = 'rgba(255,255,255,0.35)';
+    ctx.beginPath();
+    ctx.moveTo(sx0 + 40, sy0 + sh); ctx.lineTo(sx0 + 210, sy0); ctx.lineTo(sx0 + 300, sy0); ctx.lineTo(sx0 + 130, sy0 + sh);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = 'rgba(20,8,31,0.20)';
+    ctx.beginPath();
+    ctx.moveTo(sx0 + 330, sy0 + sh); ctx.lineTo(sx0 + 430, sy0); ctx.lineTo(sx0 + sw, sy0); ctx.lineTo(sx0 + 400, sy0 + sh);
+    ctx.closePath(); ctx.fill();
+    const glint = ctx.createRadialGradient(cx - 90, cy - 20 + bob, 4, cx - 90, cy - 20 + bob, 90);
+    glint.addColorStop(0, 'rgba(255,255,255,0.85)'); glint.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = glint;
+    ctx.fillRect(cx - 190, cy - 120 + bob, 200, 200);
+    // the great eye emblem at the shield's heart
+    const eyeR = 74 + 6 * Math.sin(this.time * 5);
+    ctx.fillStyle = '#2a1245';
+    ctx.beginPath(); ctx.arc(cx, cy + 6 + bob, eyeR, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#ffd94d'; ctx.lineWidth = 6; ctx.stroke();
+    ctx.fillStyle = phase2 ? '#ff3355' : '#ff5d8f';
+    if (glow) { ctx.shadowColor = '#ff3355'; ctx.shadowBlur = 26; }
+    ctx.beginPath(); ctx.arc(cx, cy + 6 + bob, eyeR * 0.58, 0, Math.PI * 2); ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(cx, cy + 6 + bob, eyeR * 0.30, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#14081f';
+    ctx.beginPath(); ctx.arc(cx, cy + 6 + bob, eyeR * 0.14, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+    // shield rim + boss studs (drawn unclipped, over the silhouette)
+    ctx.beginPath();
+    ctx.moveTo(sx0, sy0);
+    ctx.lineTo(sx0 + sw, sy0);
+    ctx.lineTo(sx0 + sw, sy0 + sh * 0.52);
+    ctx.quadraticCurveTo(sx0 + sw, sy0 + sh * 0.86, cx, sy0 + sh);
+    ctx.quadraticCurveTo(sx0, sy0 + sh * 0.86, sx0, sy0 + sh * 0.52);
+    ctx.closePath();
+    ctx.strokeStyle = '#ffd94d'; ctx.lineWidth = 10; ctx.stroke();
+    ctx.strokeStyle = '#8a6d12'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = '#ffd94d';
+    const studs = [[sx0 + 26, sy0 + 26], [sx0 + sw - 26, sy0 + 26], [sx0 + 30, sy0 + sh * 0.55],
+      [sx0 + sw - 30, sy0 + sh * 0.55], [cx, sy0 + sh - 22]];
+    for (const [stx, sty] of studs) {
+      ctx.beginPath(); ctx.arc(stx, sty, 9, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#8a6d12'; ctx.lineWidth = 2; ctx.stroke();
+    }
+
+    // ---- rotating mirror walls sweep ACROSS the shield ----
     for (const wall of s.vault.walls) {
       ctx.lineWidth = 10;
       ctx.strokeStyle = '#ff5d8f';
-      if (this.style === '2da' || this.style === '3da') {
-        ctx.shadowColor = '#ff5d8f'; ctx.shadowBlur = 16;
-      }
+      if (glow) { ctx.shadowColor = '#ff5d8f'; ctx.shadowBlur = 16; }
       ctx.beginPath(); ctx.moveTo(wall.ax, wall.ay); ctx.lineTo(wall.bx, wall.by); ctx.stroke();
       ctx.shadowBlur = 0;
       ctx.lineWidth = 2; ctx.strokeStyle = '#ffffff';
       ctx.beginPath(); ctx.moveTo(wall.ax, wall.ay); ctx.lineTo(wall.bx, wall.by); ctx.stroke();
     }
-    // The Warden's eye at the wall's centre.
-    ctx.fillStyle = '#ff5d8f';
-    ctx.beginPath(); ctx.arc(w.cx, w.cy, 20 + 4 * Math.sin(this.time * 5), 0, Math.PI * 2); ctx.fill();
+
+    // ---- ONE clean boss title + phase + HP, below the shield ----
+    ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(20,8,31,0.82)';
+    ctx.fillRect(cx - 300, cy + 228 + bob, 600, 56);
+    ctx.strokeStyle = '#ff5d8f'; ctx.lineWidth = 2;
+    ctx.strokeRect(cx - 300, cy + 228 + bob, 600, 56);
     ctx.fillStyle = '#ffffff';
-    ctx.beginPath(); ctx.arc(w.cx, w.cy, 8, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#14081f';
-    ctx.font = 'bold 10px monospace'; ctx.textAlign = 'center';
-    ctx.fillText('WARDEN', w.cx, w.cy - 30);
+    ctx.font = 'bold 25px monospace';
+    if (glow) { ctx.shadowColor = '#ff5d8f'; ctx.shadowBlur = 14; }
+    ctx.fillText(w.name, cx, cy + 250 + bob);
+    ctx.shadowBlur = 0;
+    ctx.font = 'bold 15px monospace';
+    ctx.fillStyle = '#ffd94d';
+    const hearts = '♥'.repeat(Math.max(0, w.hp)) + '♡'.repeat(Math.max(0, w.maxHp - w.hp));
+    ctx.fillText('PHASE ' + (w.phase + 1) + '/2  ·  HP ' + hearts, cx, cy + 274 + bob);
     ctx.restore();
   }
 
@@ -324,30 +545,58 @@ export class Renderer {
   drawOrb(ctx, orb, s) {
     if (!orb.launched) return;
     ctx.save();
-    // Trail: fading ghosts of the ricochet path.
-    for (let i = 0; i < orb.trail.length; i++) {
+    // Trail: a chain of bright echo-orbs along the ricochet path. The
+    // echoes nearest the head are near-full gold orbs, so a busy climax
+    // frame shows several glowing orbs in flight at once — while the
+    // PLAYER orb stays unmistakable: biggest, white-hot, ringed.
+    const n = orb.trail.length;
+    for (let i = 0; i < n; i++) {
       const p = orb.trail[i];
-      const a = (i / orb.trail.length) * 0.5;
-      ctx.fillStyle = 'rgba(255,255,255,' + a.toFixed(3) + ')';
-      ctx.beginPath(); ctx.arc(p.x, p.y, 4 + (i / orb.trail.length) * 6, 0, Math.PI * 2); ctx.fill();
+      const t = n <= 1 ? 1 : i / (n - 1);
+      const r = 5 + t * 10;
+      const a = 0.25 + t * 0.75;
+      const tg = ctx.createRadialGradient(p.x - 2, p.y - 2, 1, p.x, p.y, r + 2);
+      tg.addColorStop(0, 'rgba(255,255,255,' + a.toFixed(3) + ')');
+      tg.addColorStop(0.6, 'rgba(255,217,77,' + (a * 0.9).toFixed(3) + ')');
+      tg.addColorStop(1, 'rgba(242,193,78,' + (a * 0.55).toFixed(3) + ')');
+      ctx.fillStyle = tg;
+      if (this.style === '2da' || this.style === '3da') {
+        ctx.shadowColor = '#ffd94d'; ctx.shadowBlur = 10 + t * 12;
+      }
+      ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fill();
     }
+    ctx.shadowBlur = 0;
     if (this.style === '3db') {
       // Long floor shadow for the tilted take.
       ctx.fillStyle = 'rgba(0,0,0,0.45)';
-      ctx.beginPath(); ctx.ellipse(orb.x + 26, orb.y + 34, 22, 7, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(orb.x + 30, orb.y + 40, 26, 8, 0, 0, Math.PI * 2); ctx.fill();
     } else if (this.style === '3da') {
       ctx.fillStyle = 'rgba(0,0,0,0.5)';
-      ctx.beginPath(); ctx.arc(orb.x + 8, orb.y + 10, 11, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(orb.x + 9, orb.y + 12, 17, 0, Math.PI * 2); ctx.fill();
     }
-    const g = ctx.createRadialGradient(orb.x - 3, orb.y - 4, 1, orb.x, orb.y, 13);
+    // Pulsing locator ring: only the player's orb wears one.
+    const pulse = 24 + 3 * Math.sin(this.time * 6);
+    ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(orb.x, orb.y, pulse, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,217,77,0.65)';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(orb.x, orb.y, pulse + 6, 0, Math.PI * 2); ctx.stroke();
+    const g = ctx.createRadialGradient(orb.x - 5, orb.y - 6, 1, orb.x, orb.y, 21);
     g.addColorStop(0, '#ffffff');
-    g.addColorStop(0.55, '#ffe9a8');
-    g.addColorStop(1, '#f2c14e');
+    g.addColorStop(0.45, '#fff3c4');
+    g.addColorStop(0.8, '#ffd94d');
+    g.addColorStop(1, '#f2a81e');
     ctx.fillStyle = g;
     if (this.style === '2da' || this.style === '3da') {
-      ctx.shadowColor = '#ffd94d'; ctx.shadowBlur = 22;
+      ctx.shadowColor = '#ffd94d'; ctx.shadowBlur = 34;
     }
-    ctx.beginPath(); ctx.arc(orb.x, orb.y, 11, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(orb.x, orb.y, 18, 0, Math.PI * 2); ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(orb.x, orb.y, 18, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(orb.x - 5, orb.y - 6, 5, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
   }
 

@@ -357,34 +357,43 @@ class Game {
       this.startVault(7);
       const v = this.vault;
       v.warden.phase = 1;
+      v.warden.hp = 2;
       stepWarden(v, 0.5, this.rng);
-      this.score = 486320;
-      this.mult = 8;
-      this.combo = 38;
+      // WAVE 8/8 · ETERNITY VAULT · TIER III (from startVault(7) + spec).
+      this.score = 742860;
+      this.mult = 16;
+      this.combo = 44;
+      this.lives = 2;
       this.stats.bounces = 214;
       this.stats.rings = 19;
       this.stats.gems = 6;
-      this.stats.maxCombo = 38;
+      this.stats.maxCombo = 44;
       this.stats.catches = 12;
       this.metaOrbs = 12;
       v.gems.forEach((g, i) => { if (i < 6) g.taken = true; });
       this.ownedModules = MODULES.slice(0, 6);
       this.mods['ring-sense'] = 1;
       this.mods['wide-catcher'] = 1;
-      this.orb = makeOrb(640, 300);
+      this.orb = makeOrb(1010, 200);
       launchOrb(this.orb, Math.PI * 0.32, 480);
+      // A long bright ricochet chain climbing the open right flank:
+      // many echo-orbs in flight, the player orb ringed at the head,
+      // kept clear of the boss figure at centre and its title plate.
       this.orb.trail = [];
-      for (let i = 0; i < 22; i++) {
-        this.orb.trail.push({ x: 640 - i * 14, y: 300 + i * 9 });
+      for (let i = 0; i < 26; i++) {
+        const t = i / 25;
+        this.orb.trail.push({
+          x: 1075 - t * 65 - Math.sin(t * Math.PI) * 30,
+          y: 500 - t * 300,
+        });
       }
       this.phase = 'flying';
-      this.banner = 'MIRROR WARDEN PRIME — PHASE 2/2';
-      this.bannerT = 99;
-      // Fresh score popups frozen mid-flight, so the climax reads busy.
-      this.addFloater(760, 300, '+3,200 BOUNCE x8', '#ffd94d');
-      this.addFloater(420, 400, '+12,800 RING x8', '#ffd94d');
-      this.addFloater(980, 500, '+2,560 GEM', '#7fe3ff');
-      this.addFloater(300, 560, '+1,600 BOUNCE x8', '#ffd94d');
+      // ONE clean boss banner only. No score floaters anywhere near the
+      // boss title: the Warden draws its own name + PHASE + HP plate,
+      // and the HUD carries score / combo / multiplier.
+      this.floaters = [];
+      this.banner = '';
+      this.bannerT = 0;
       return;
     }
   }
