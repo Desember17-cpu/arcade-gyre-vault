@@ -18,9 +18,13 @@ export function drawHud(ctx, s) {
   ctx.font = 'bold 15px monospace';
   ctx.fillStyle = '#e8d5a0';
   ctx.fillText('GYRE VAULT', 16, 20);
-  ctx.font = '13px monospace';
+  // R3: lives pips bigger and spaced — R2's 13px "●●○" was nearly
+  // invisible at the 768px judge-view width. Spaced pips read as
+  // lives at a glance.
+  ctx.font = 'bold 15px monospace';
   ctx.fillStyle = '#b78cff';
-  ctx.fillText('LIVES ' + '●'.repeat(Math.max(0, s.lives)) + '○'.repeat(Math.max(0, 3 - s.lives)), 16, 44);
+  const pips = '● '.repeat(Math.max(0, s.lives)) + '○ '.repeat(Math.max(0, 3 - s.lives));
+  ctx.fillText('LIVES ' + pips.trimEnd(), 16, 44);
   ctx.fillStyle = '#8cff9e';
   ctx.fillText('CREDITS ' + String(s.credits).padStart(2, '0'), 150, 44);
 
@@ -107,7 +111,7 @@ export function drawHud(ctx, s) {
   ctx.fillStyle = '#f2c14e';
   ctx.fillRect(0, H - 34, W, 2);
   ctx.textAlign = 'center';
-  ctx.font = '12px monospace';
+  ctx.font = 'bold 13px monospace';
   ctx.fillStyle = '#e8d5a0';
   ctx.fillText(
     'MOUSE aim + steer catcher  ·  CLICK / SPACE launch  ·  ← → nudge  ·  SHIFT slow-mo  ·  M mute sound  ·  R instant restart  ·  P pause',

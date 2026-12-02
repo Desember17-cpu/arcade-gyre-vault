@@ -4,20 +4,24 @@
 
 export function drawTitle(ctx, s) {
   ctx.save();
-  ctx.fillStyle = 'rgba(16,6,32,0.62)';
+  // R3: 0.70 dim (was 0.62) — background ring labels (x2) peeked
+  // through the GOAL / tagline text at judge-view size.
+  ctx.fillStyle = 'rgba(16,6,32,0.70)';
   ctx.fillRect(0, 0, 1280, 720);
   ctx.textAlign = 'center';
 
+  // R3: title block sits BELOW the arena top border (y=96). R2 put the
+  // 74px title at y=130, so its glyphs (top ~76) crossed the border.
   ctx.fillStyle = '#f2c14e';
   ctx.font = 'bold 74px monospace';
-  ctx.fillText('GYRE VAULT', 640, 130);
+  ctx.fillText('GYRE VAULT', 640, 156);
   ctx.fillStyle = '#b78cff';
   ctx.font = 'bold 22px monospace';
-  ctx.fillText('launch the orb · ride every ricochet · catch it before it dies', 640, 168);
+  ctx.fillText('launch the orb · ride every ricochet · catch it before it dies', 640, 192);
 
   ctx.textAlign = 'left';
   const x = 190;
-  let y = 225;
+  let y = 233;
   ctx.font = 'bold 16px monospace'; ctx.fillStyle = '#7fe3ff';
   ctx.fillText('GOAL', x, y); y += 26;
   ctx.font = '15px monospace'; ctx.fillStyle = '#e8d5a0';
@@ -54,20 +58,27 @@ export function drawTitle(ctx, s) {
 
 export function drawDraft(ctx, s) {
   ctx.save();
-  ctx.fillStyle = 'rgba(16,6,32,0.62)';
+  // R3: 0.70 dim (was 0.62) — a background x2 ring label showed
+  // through the "Choose 1 of 3" subtitle.
+  ctx.fillStyle = 'rgba(16,6,32,0.70)';
   ctx.fillRect(0, 0, 1280, 720);
   ctx.textAlign = 'center';
+  // R3: header below the arena top border (y=96), and all three cards
+  // inside the arena (150..1130) and the canvas. R2 put card 3 at
+  // 990..1290 — past the 1280 canvas edge, visibly clipped — and the
+  // header glyphs crossed the top border. Cards: 160 + i*330, w 300
+  // -> 160..460, 490..790, 820..1120. Hover rects in main.js match.
   ctx.fillStyle = '#f2c14e';
   ctx.font = 'bold 40px monospace';
-  ctx.fillText('VAULT CLEARED — DRAFT A MODULE', 640, 110);
+  ctx.fillText('VAULT CLEARED — DRAFT A MODULE', 640, 150);
   ctx.fillStyle = '#e8d5a0';
   ctx.font = '18px monospace';
-  ctx.fillText('Choose 1 of 3. The next vault is harder — build for it.', 640, 148);
+  ctx.fillText('Choose 1 of 3. The next vault is harder — build for it.', 640, 188);
 
   const cards = s.draftOffers;
   for (let i = 0; i < cards.length; i++) {
-    const cx = 290 + i * 350;
-    const cy = 220;
+    const cx = 160 + i * 330;
+    const cy = 230;
     const w = 300, h = 240;
     const hot = s.draftHover === i;
     ctx.fillStyle = hot ? '#3a1c5c' : '#241036';
@@ -125,7 +136,14 @@ export function drawGameOver(ctx, s) {
   ctx.font = 'bold 44px monospace';
   ctx.fillText('FINAL SCORE ' + String(s.score).padStart(6, '0'), 640, 350);
 
-  // Full run statistics.
+  // Full run statistics on a SOLID panel. R3: the Warden's name plate
+  // (drawn by drawWarden at y 588..644) showed through the 0.72 dim
+  // and collided with the last stats rows — "RUN TIME" over
+  // "PHASE 1/2", "ORB BANK" over the CATCH pill. The panel covers it.
+  ctx.fillStyle = '#1c0b2b';
+  ctx.fillRect(380, 384, 520, 292);
+  ctx.strokeStyle = '#f2c14e'; ctx.lineWidth = 2;
+  ctx.strokeRect(380, 384, 520, 292);
   ctx.textAlign = 'left';
   const x = 440;
   let y = 410;

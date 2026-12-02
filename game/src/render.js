@@ -171,7 +171,10 @@ export class Renderer {
     this.drawGems(ctx, s);
     this.drawBumpers(ctx, s);
     this.drawWarden(ctx, s);
-    this.drawCatcher(ctx, s);
+    // R3: no catcher on the title or draft screens — R2 drew the CATCH
+    // pill over the frame's bottom edge and the START line. It is
+    // gameplay UI; it shows only while aiming or flying.
+    if (s.phase === 'aim' || s.phase === 'flying') this.drawCatcher(ctx, s);
     if (s.phase === 'aim') this.drawAimGuide(ctx, s, aimAngle);
     this.drawOrb(ctx, orb, s);
     this.drawFloaters(ctx, s);
@@ -483,20 +486,26 @@ export class Renderer {
     }
 
     // ---- ONE clean boss title + phase + HP, below the shield ----
-    ctx.textAlign = 'center';
-    ctx.fillStyle = 'rgba(20,8,31,0.82)';
-    ctx.fillRect(cx - 300, cy + 228 + bob, 600, 56);
-    ctx.strokeStyle = '#ff5d8f'; ctx.lineWidth = 2;
-    ctx.strokeRect(cx - 300, cy + 228 + bob, 600, 56);
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 25px monospace';
-    if (glow) { ctx.shadowColor = '#ff5d8f'; ctx.shadowBlur = 14; }
-    ctx.fillText(w.name, cx, cy + 250 + bob);
-    ctx.shadowBlur = 0;
-    ctx.font = 'bold 15px monospace';
-    ctx.fillStyle = '#ffd94d';
-    const hearts = '♥'.repeat(Math.max(0, w.hp)) + '♡'.repeat(Math.max(0, w.maxHp - w.hp));
-    ctx.fillText('PHASE ' + (w.phase + 1) + '/2  ·  HP ' + hearts, cx, cy + 274 + bob);
+    // R3: hidden on the game-over screen — R2 let its bright plate
+    // show through the dim overlay and collide with the stats rows.
+    // The stats panel in screens.js covers the middle; this hides
+    // the slivers that peeked out at the panel's sides.
+    if (s.phase !== 'gameover') {
+      ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(20,8,31,0.82)';
+      ctx.fillRect(cx - 300, cy + 228 + bob, 600, 56);
+      ctx.strokeStyle = '#ff5d8f'; ctx.lineWidth = 2;
+      ctx.strokeRect(cx - 300, cy + 228 + bob, 600, 56);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 25px monospace';
+      if (glow) { ctx.shadowColor = '#ff5d8f'; ctx.shadowBlur = 14; }
+      ctx.fillText(w.name, cx, cy + 250 + bob);
+      ctx.shadowBlur = 0;
+      ctx.font = 'bold 15px monospace';
+      ctx.fillStyle = '#ffd94d';
+      const hearts = '♥'.repeat(Math.max(0, w.hp)) + '♡'.repeat(Math.max(0, w.maxHp - w.hp));
+      ctx.fillText('PHASE ' + (w.phase + 1) + '/2  ·  HP ' + hearts, cx, cy + 274 + bob);
+    }
     ctx.restore();
   }
 
@@ -545,16 +554,16 @@ export class Renderer {
   drawOrb(ctx, orb, s) {
     if (!orb.launched) return;
     ctx.save();
-    // Trail: a chain of bright echo-orbs along the ricochet path. The
-    // echoes nearest the head are near-full gold orbs, so a busy climax
-    // frame shows several glowing orbs in flight at once — while the
-    // PLAYER orb stays unmistakable: biggest, white-hot, ringed.
+    // Trail: a chain of fading echo-beads along the ricochet path.
+    // R3: slimmer beads than R2 (was r 5..15) — the old chain read as
+    // a string of pearls, not a motion trail. The PLAYER orb stays
+    // unmistakable: biggest, white-hot, ringed.
     const n = orb.trail.length;
     for (let i = 0; i < n; i++) {
       const p = orb.trail[i];
       const t = n <= 1 ? 1 : i / (n - 1);
-      const r = 5 + t * 10;
-      const a = 0.25 + t * 0.75;
+      const r = 4 + t * 7;
+      const a = 0.2 + t * 0.7;
       const tg = ctx.createRadialGradient(p.x - 2, p.y - 2, 1, p.x, p.y, r + 2);
       tg.addColorStop(0, 'rgba(255,255,255,' + a.toFixed(3) + ')');
       tg.addColorStop(0.6, 'rgba(255,217,77,' + (a * 0.9).toFixed(3) + ')');

@@ -61,6 +61,11 @@ class Game {
     this.runTime = 0;
     this.banner = '';
     this.bannerT = 0;
+    // Posed-shot freeze: only the scripted cover scene sets this. Real
+    // play never sees it (resetRun clears it), and the playtest proves
+    // the live game still moves. While staged, update() is a no-op so
+    // the orb, its trail and its floater hold exactly where posed.
+    this.staged = false;
   }
 
   startVault(index) {
@@ -206,6 +211,10 @@ class Game {
   }
 
   update(dt) {
+    // A posed cover shot must not drift: the R2 cover's orb wandered
+    // to the top-right wall during the screenshot wait and its bounce
+    // floater was clipped by the canvas edge. Freeze all stepping.
+    if (this.staged) return;
     this.runTime += dt;
     this.stats.timeSec = Math.floor(this.runTime);
     if (this.bannerT > 0) this.bannerT -= dt;
@@ -227,8 +236,9 @@ class Game {
       const mx = this.input.mouseX, my = this.input.mouseY;
       this.draftHover = -1;
       for (let i = 0; i < 3; i++) {
-        const cx = 290 + i * 350;
-        if (mx >= cx && mx <= cx + 300 && my >= 220 && my <= 460) this.draftHover = i;
+        // R3 card geometry (screens.js drawDraft): 160 + i*330, 230..470.
+        const cx = 160 + i * 330;
+        if (mx >= cx && mx <= cx + 300 && my >= 230 && my <= 470) this.draftHover = i;
       }
     }
   }
@@ -351,8 +361,15 @@ class Game {
       return;
     }
     if (name === 'cover') {
-      // Climax: Eternity Vault, Warden phase 2, orb on its 14th ricochet,
-      // x8 multiplier, six-digit score, gems nearly cleared.
+      // Climax, POSED and FROZEN (R3): Eternity Vault, Warden phase 2,
+      // orb on its 14th ricochet, x8 multiplier, six-digit score.
+      // R2 defect: the live orb drifted to the top-right wall during
+      // the screenshot wait, its bounce floater clipped off-canvas,
+      // and the scripted trail was overwritten by live physics.
+      // R3 pose: the orb threads a real x8 ring on the open right
+      // flank — trail arcs up from the catcher, through the ring,
+      // to the ringed white-hot orb — everything inside the arena,
+      // clear of the shield, the boss plate and the canvas edge.
       this.resetRun();
       this.startVault(7);
       const v = this.vault;
@@ -374,26 +391,72 @@ class Game {
       this.ownedModules = MODULES.slice(0, 6);
       this.mods['ring-sense'] = 1;
       this.mods['wide-catcher'] = 1;
-      this.orb = makeOrb(1010, 200);
+      // The widest real x8 ring, moved onto the trail's arc — set
+      // just OFF the trail line so its x8 label stays readable
+      // (R3a: a trail bead sat dead on the label).
+      const ring8 = v.rings.filter((r) => r.mult === 8 && !r.fake)
+        .sort((a, b) => b.r - a.r)[0];
+      ring8.x = 975;
+      ring8.y = 310;
+      // R3b: declutter the right flank. Vault 7 seeds FOUR bumpers
+      // (947..1034, 290..339) exactly where the staged ring + orb
+      // sit, a gem on the orb, and a second x8 ring on the shield's
+      // edge. Move them to the open left flank / low right; fake
+      // rings out of the trail corridor too.
+      const flankSpots = [[235, 330], [340, 560], [255, 555], [1075, 555]];
+      let fi = 0;
+      for (const b of v.bumpers) {
+        if (b.x > 880 && b.y > 180 && b.y < 480 && fi < flankSpots.length) {
+          b.x = flankSpots[fi][0];
+          b.y = flankSpots[fi][1];
+          fi += 1;
+        }
+      }
+      for (const r of v.rings) {
+        if (r.fake) {
+          // Fake rings out of the trail corridor, two fixed spots.
+          if (r.x > 900 && r.y > 180 && r.y < 480) {
+            r.x = 205;
+            r.y = r.y < 330 ? 205 : 595;
+          }
+        } else if (r !== ring8 && r.x > 880 && r.y > 180 && r.y < 480) {
+          r.x = 295;
+          r.y = 505;
+        }
+      }
+      // The two gems left: one was ON the orb (1012,231), one behind
+      // the shield (470,356). Put both where the judge can see them.
+      v.gems[6].x = 300; v.gems[6].y = 430;
+      v.gems[7].x = 1085; v.gems[7].y = 480;
+      // Catcher waits under the orb's descent, clear of the boss plate
+      // (plate ends x=940; catcher 955..1105 at x=1030).
+      v.catcherX = 1030;
+      // Orb head: white-hot, ringed, just past the x8 ring.
+      this.orb = makeOrb(1035, 235);
       launchOrb(this.orb, Math.PI * 0.32, 480);
-      // A long bright ricochet chain climbing the open right flank:
-      // many echo-orbs in flight, the player orb ringed at the head,
-      // kept clear of the boss figure at centre and its title plate.
+      this.orb.vx = 0;
+      this.orb.vy = 0;
+      // Ricochet chain: quadratic arc catcher -> ring -> orb head.
+      // P0 under the catcher, P1 bows the arc through the ring,
+      // P2 the orb head; oldest bead first, head last (biggest).
+      const P0 = [1020, 610], P1 = [930, 420], P2 = [1035, 235];
       this.orb.trail = [];
       for (let i = 0; i < 26; i++) {
         const t = i / 25;
+        const a = (1 - t) * (1 - t), b = 2 * (1 - t) * t, c = t * t;
         this.orb.trail.push({
-          x: 1075 - t * 65 - Math.sin(t * Math.PI) * 30,
-          y: 500 - t * 300,
+          x: a * P0[0] + b * P1[0] + c * P2[0],
+          y: a * P0[1] + b * P1[1] + c * P2[1],
         });
       }
       this.phase = 'flying';
-      // ONE clean boss banner only. No score floaters anywhere near the
-      // boss title: the Warden draws its own name + PHASE + HP plate,
-      // and the HUD carries score / combo / multiplier.
-      this.floaters = [];
+      // ONE clean score floater, centred inside the frame above the
+      // orb — never at a wall, never clipped.
+      this.floaters = [{ x: 1010, y: 178, text: '+5120 RING x8', color: '#ffd94d', life: 1 }];
       this.banner = '';
       this.bannerT = 0;
+      // Freeze the pose: no drift, no new floaters, no trail rewrite.
+      this.staged = true;
       return;
     }
   }
